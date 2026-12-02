@@ -35,7 +35,13 @@ internal static class PointerProtocol
     public const byte ButtonMiddle = 0x04;
     public const byte KnownButtons = ButtonLeft | ButtonRight | ButtonMiddle;
 
-    public static byte[] Welcome() => [TypeWelcome, 1, Version];
+    /// <summary>
+    /// HELLO에 대한 응답. 양쪽이 모두 지원하는 버전 <c>min(peerVersion, Version)</c>을 돌려준다(최소 1).
+    /// 폰은 이 값이 2 이상일 때만 절대 포인팅을 켠다.
+    /// </summary>
+    public static byte[] Welcome(byte peerVersion) => [TypeWelcome, 1, NegotiateVersion(peerVersion)];
+
+    public static byte NegotiateVersion(byte peerVersion) => Math.Clamp(peerVersion, (byte)1, Version);
 }
 
 /// <summary>스트림 바이트를 프레임으로 나눈다. 프레임이 여러 읽기에 걸쳐 와도 이어 붙인다.</summary>

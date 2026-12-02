@@ -186,8 +186,6 @@ internal static class Program
             {
                 await using var input = socket.InputStream.AsStreamForRead(0);
                 await using var output = socket.OutputStream.AsStreamForWrite(0);
-                await output.WriteAsync(PointerProtocol.Welcome(), cancellationToken);
-                await output.FlushAsync(cancellationToken);
 
                 var buffer = new byte[1024];
                 while (!cancellationToken.IsCancellationRequested)
@@ -200,6 +198,14 @@ internal static class Program
 
                     foreach (var frame in decoder.Push(buffer.AsSpan(0, count)))
                     {
+                        if (frame is PointerFrame.Hello hello)
+                        {
+                            // WELCOME은 HELLO에 대한 응답이다. 폰이 보낸 버전과 이 PC 버전 중 낮은 쪽을 돌려줘서
+                            // 구버전 폰에 이 PC만 아는 기능(절대 포인팅 등)을 쓰라고 알리지 않는다.
+                            await output.WriteAsync(PointerProtocol.Welcome(hello.Version), cancellationToken);
+                            await output.FlushAsync(cancellationToken);
+                        }
+
                         try
                         {
                             if (frame is PointerFrame.AbsoluteMode mode)

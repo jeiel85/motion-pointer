@@ -71,29 +71,39 @@ internal static class Win32Mouse
             Math.Clamp(position.Y + dy, top, top + height - 1));
     }
 
-    /// <summary>정규화 좌표를 주 모니터의 가상 화면 픽셀로 옮긴다.</summary>
+    /// <summary>
+    /// 주 모니터 안의 정규화 좌표로 커서를 옮긴다. 주 모니터는 (0, 0)에서 시작하고,
+    /// SendInput의 VIRTUALDESK 절대 좌표는 가상 화면 전체 기준이므로 두 영역을 따로 쓴다.
+    /// </summary>
     public static void MoveNormalized(ushort x, ushort y)
     {
-        var left = GetSystemMetrics(SmXVirtualScreen);
-        var top = GetSystemMetrics(SmYVirtualScreen);
-        var width = Math.Max(GetSystemMetrics(SmCxScreen), 2);
-        var height = Math.Max(GetSystemMetrics(SmCyScreen), 2);
+        var (px, py) = ScreenMapping.PrimaryPixel(
+            x, y,
+            Math.Max(GetSystemMetrics(SmCxScreen), 2),
+            Math.Max(GetSystemMetrics(SmCyScreen), 2));
 
         SendAbsolute(
-            left, top, width, height,
-            left + (int)Math.Round(x / 65535.0 * (width - 1)),
-            top + (int)Math.Round(y / 65535.0 * (height - 1)));
+            GetSystemMetrics(SmXVirtualScreen),
+            GetSystemMetrics(SmYVirtualScreen),
+            Math.Max(GetSystemMetrics(SmCxVirtualScreen), 2),
+            Math.Max(GetSystemMetrics(SmCyVirtualScreen), 2),
+            px, py);
     }
 
+    /// <param name="left">가상 화면 왼쪽(SM_XVIRTUALSCREEN)</param>
+    /// <param name="top">가상 화면 위쪽(SM_YVIRTUALSCREEN)</param>
+    /// <param name="width">가상 화면 너비(SM_CXVIRTUALSCREEN)</param>
+    /// <param name="height">가상 화면 높이(SM_CYVIRTUALSCREEN)</param>
     private static void SendAbsolute(int left, int top, int width, int height, int x, int y)
     {
+        var (dx, dy) = ScreenMapping.ToVirtualDeskAbsolute(x, y, left, top, width, height);
         var input = new Input
         {
             Type = InputMouse,
             Mouse = new MouseInput
             {
-                Dx = (int)Math.Round((x - left) * 65535.0 / (width - 1)),
-                Dy = (int)Math.Round((y - top) * 65535.0 / (height - 1)),
+                Dx = dx,
+                Dy = dy,
                 Flags = MouseEventMove | MouseEventAbsolute | MouseEventVirtualDesk,
             },
         };

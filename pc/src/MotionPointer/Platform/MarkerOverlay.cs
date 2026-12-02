@@ -27,8 +27,6 @@ internal sealed class MarkerOverlay : IDisposable
     private const int SwHide = 0;
     private const int SwShowNoActivate = 8;
 
-    private const int SmXVirtualScreen = 76;
-    private const int SmYVirtualScreen = 77;
     private const int SmCxScreen = 0;
     private const int SmCyScreen = 1;
 
@@ -36,7 +34,7 @@ internal sealed class MarkerOverlay : IDisposable
     private const double SizeFraction = 0.05;
 
     private readonly Thread _thread;
-    private readonly TaskCompletionSource<IntPtr> _handle = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<(IntPtr Window, int Error)> _handle = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly WndProc _windowProc = WindowProc;
     private volatile IntPtr _window;
     private int _disposed;
@@ -45,10 +43,12 @@ internal sealed class MarkerOverlay : IDisposable
     {
         _thread = new Thread(Run) { IsBackground = true, Name = "marker-overlay" };
         _thread.Start();
-        _window = _handle.Task.GetAwaiter().GetResult();
-        if (_window == IntPtr.Zero)
+        // 마지막 오류 코드는 스레드마다 따로 있으므로, 실패한 호출을 한 창 스레드에서 읽어 넘겨받는다.
+        var (window, error) = _handle.Task.GetAwaiter().GetResult();
+        _window = window;
+        if (window == IntPtr.Zero)
         {
-            throw new Win32Exception(Marshal.GetLastPInvokeError(), "마커 창을 만들지 못했습니다.");
+            throw new Win32Exception(error, "마커 창을 만들지 못했습니다.");
         }
     }
 
@@ -62,11 +62,10 @@ internal sealed class MarkerOverlay : IDisposable
 
         if (visible)
         {
-            var left = GetSystemMetrics(SmXVirtualScreen);
-            var top = GetSystemMetrics(SmYVirtualScreen);
+            // 주 모니터는 항상 가상 화면 좌표 (0, 0)에서 시작한다(왼쪽·위에 다른 모니터가 있어도).
             var width = Math.Max(GetSystemMetrics(SmCxScreen), 2);
             var height = Math.Max(GetSystemMetrics(SmCyScreen), 2);
-            SetWindowPos(window, IntPtr.Zero, left, top, width, height, 0x0004 /* SWP_NOZORDER */);
+            SetWindowPos(window, IntPtr.Zero, 0, 0, width, height, 0x0004 /* SWP_NOZORDER */);
             InvalidateRect(window, IntPtr.Zero, true);
         }
 
@@ -116,7 +115,7 @@ internal sealed class MarkerOverlay : IDisposable
 
         if (RegisterClassExW(ref windowClass) == 0)
         {
-            _handle.TrySetResult(IntPtr.Zero);
+            _handle.TrySetResult((IntPtr.Zero, Marshal.GetLastPInvokeError()));
             return;
         }
 
@@ -125,18 +124,16 @@ internal sealed class MarkerOverlay : IDisposable
             WindowClassName, "Motion Pointer markers", WsPopup,
             0, 0, 1, 1, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
 
-        if (window != IntPtr.Zero)
-        {
-            SetLayeredWindowAttributes(window, 0, 255, LwaColorKey);
-            ShowWindow(window, SwHide);
-        }
-
-        _window = window;
-        _handle.TrySetResult(window);
         if (window == IntPtr.Zero)
         {
+            _handle.TrySetResult((IntPtr.Zero, Marshal.GetLastPInvokeError()));
             return;
         }
+
+        SetLayeredWindowAttributes(window, 0, 255, LwaColorKey);
+        ShowWindow(window, SwHide);
+        _window = window;
+        _handle.TrySetResult((window, 0));
 
         while (GetMessageW(out var message, IntPtr.Zero, 0, 0) > 0)
         {
