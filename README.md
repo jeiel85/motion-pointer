@@ -56,6 +56,10 @@
 - 개발 중 `dotnet run`이나 `dist\` 실행처럼 설치본이 아닌 경우에는 업데이트를 건너뜁니다.
 - 제거는 윈도우 설정 > 앱에서 "Motion Pointer"를 지우면 됩니다.
 
+#### 진단 로그
+
+콘솔에 찍히는 연결·오류 기록은 `%LOCALAPPDATA%\MotionPointer\logs\motion-pointer.log`에도 남습니다. 연결 문제를 알릴 때 이 파일을 함께 보내 주세요. 1MB를 넘으면 다음 실행 때 `motion-pointer.old.log`로 넘기고 새로 씁니다.
+
 ## 빌드
 
 ### 안드로이드 (JDK 17, Android SDK 36)

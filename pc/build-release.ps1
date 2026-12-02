@@ -31,6 +31,17 @@ if ($projectVersion -ne $Version) {
     throw "csproj <Version>($projectVersion)과 -Version($Version)이 다릅니다. csproj를 먼저 올리세요."
 }
 
+# vpk(패키지 생성)와 앱에 들어가는 Velopack NuGet 버전이 다르면 업데이터 형식이 어긋날 수 있다.
+$velopackVersion = @($xml.Project.ItemGroup.PackageReference | Where-Object { $_.Include -eq 'Velopack' })[0].Version
+if (-not $velopackVersion) { throw "csproj에서 Velopack PackageReference 버전을 찾지 못했습니다." }
+$vpkHelp = (vpk -h 2>&1 | Out-String)
+if ($vpkHelp -notmatch 'Velopack CLI (\d+\.\d+\.\d+)') {
+    throw "vpk 버전을 확인하지 못했습니다. 'dotnet tool install -g vpk --version $velopackVersion'으로 설치하세요."
+}
+if ($Matches[1] -ne $velopackVersion) {
+    throw "vpk 버전($($Matches[1]))이 Velopack NuGet 버전($velopackVersion)과 다릅니다. 'dotnet tool update -g vpk --version $velopackVersion'으로 맞추세요."
+}
+
 if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
 dotnet publish $project -c Release -r win-x64 --self-contained -p:DebugType=none -o $publishDir
 if ($LASTEXITCODE) { throw "dotnet publish 실패 (exit $LASTEXITCODE)" }
