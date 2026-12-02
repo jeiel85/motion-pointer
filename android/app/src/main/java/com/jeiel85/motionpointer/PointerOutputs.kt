@@ -18,6 +18,8 @@ import kotlin.concurrent.thread
 sealed interface LinkState {
     data class Connecting(val message: String) : LinkState
     data class Connected(val message: String, val protocolVersion: Byte = 1) : LinkState
+    /** 연결은 살아 있지만 입력이 전달되지 않는 상태. 다시 전달되면 [Connected]가 온다. */
+    data class Degraded(val message: String) : LinkState
     data class Disconnected(val message: String) : LinkState
 }
 
@@ -58,6 +60,8 @@ class HidMouseOutput(
     @Volatile private var hid: BluetoothHidDevice? = null
     @Volatile private var connected = false
     @Volatile private var closed = false
+    private val delivery = DeliveryMonitor() // 포인터 스레드에서만 쓴다.
+    private val connectedMessage get() = "${host.label()}에 블루투스 마우스로 연결됨"
 
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
@@ -78,7 +82,7 @@ class HidMouseOutput(
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     connected = true
-                    onState(LinkState.Connected("${host.label()}에 블루투스 마우스로 연결됨"))
+                    onState(LinkState.Connected(connectedMessage))
                 }
                 BluetoothProfile.STATE_CONNECTING ->
                     onState(LinkState.Connecting("${host.label()}에 연결하는 중…"))
@@ -125,7 +129,16 @@ class HidMouseOutput(
 
     override fun send(dx: Int, dy: Int, buttons: Int, wheel: Int) {
         if (!connected) return
-        hid?.sendReport(host, HidMouse.REPORT_ID, HidMouse.report(buttons, dx, dy, wheel))
+        val device = hid ?: return
+        // 호스트가 보고를 받지 않으면 sendReport가 false를 돌려준다. 연결은 살아 있어 보여도 커서가 멈추므로 알린다.
+        val delivered = device.sendReport(host, HidMouse.REPORT_ID, HidMouse.report(buttons, dx, dy, wheel))
+        if (closed) return
+        when (delivery.record(delivered)) {
+            DeliveryMonitor.Change.FAILING -> onState(LinkState.Degraded(
+                "${host.label()}가 마우스 입력을 받지 않습니다. PC가 잠자기 상태인지 확인하고, 계속되면 연결을 끊었다가 다시 연결하세요."))
+            DeliveryMonitor.Change.RECOVERED -> onState(LinkState.Connected(connectedMessage))
+            DeliveryMonitor.Change.NONE -> Unit
+        }
     }
 
     override fun close() {
