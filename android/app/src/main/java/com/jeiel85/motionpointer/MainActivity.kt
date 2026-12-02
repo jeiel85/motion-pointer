@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -84,7 +85,10 @@ class MainActivity : Activity() {
     private var padHeld = false
     private var sensorRegistered = false
     private var devices: List<BluetoothDevice> = emptyList()
+    private var shownDeviceLabels: List<String>? = null
     private var sensorMissing = false
+    /** 마지막 연결 해제·실패 안내. 화면 복귀 때 기본 안내로 덮어쓰지 않도록 다음 연결 시도까지 유지한다. */
+    private var disconnectNotice: String? = null
 
     private val sensorListener = object : SensorEventListener {
         private val q = FloatArray(4)
@@ -185,14 +189,22 @@ class MainActivity : Activity() {
                     insets.systemWindowInsetBottom,
                 )
             }
-            view.setPadding(
-                baseStart + bars.left,
+            // 인셋은 물리적 좌우(left/right)이고 기본 여백은 논리적 시작·끝이므로, RTL이면 좌우를 바꿔 더한다.
+            val rtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            view.setPaddingRelative(
+                baseStart + if (rtl) bars.right else bars.left,
                 baseTop + bars.top,
-                baseEnd + bars.right,
+                baseEnd + if (rtl) bars.left else bars.right,
                 baseBottom + bars.bottom,
             )
             insets
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // configChanges로 직접 처리하므로 회전·언어(배치 방향) 변경 뒤 인셋 여백을 다시 계산한다.
+        content.requestApplyInsets()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -257,6 +269,7 @@ class MainActivity : Activity() {
         val pcMode = modeGroup.checkedRadioButtonId == R.id.modePc
         if (!pcMode && absoluteEnabled) stopAbsoluteMode()
         prefs.edit().putString(PREF_MODE, if (pcMode) MODE_PC else MODE_HID).apply()
+        disconnectNotice = null // 이전 방식의 연결 결과는 새 방식과 관계없다.
         if (!linkActive && !sensorMissing) loadDevices()
     }
 
@@ -327,11 +340,20 @@ class MainActivity : Activity() {
         }
         if (!sensorRegistered) registerSensor()
 
-        cameraTracker = CameraTracker(
+        lateinit var tracker: CameraTracker
+        tracker = CameraTracker(
             this, preview,
             onHomography = { homography ->
                 pointer.post {
                     absolutePointer?.onCamera(homography, CameraTracker.IMAGE_WIDTH, CameraTracker.IMAGE_HEIGHT)
+                }
+            },
+            onFound = {
+                runOnUiThread {
+                    // 손실 뒤 되찾으면 손실 안내를 지운다. 이미 꺼진 추적기의 늦은 알림은 무시한다.
+                    if (cameraTracker !== tracker) return@runOnUiThread
+                    status.setText(R.string.absolute_tracking)
+                    showStatus(Status.CONNECTED, "절대 포인팅", getString(R.string.absolute_tracking))
                 }
             },
             onLost = {
@@ -344,11 +366,22 @@ class MainActivity : Activity() {
                     }
                 }
                 runOnUiThread {
+                    if (cameraTracker !== tracker) return@runOnUiThread
                     status.setText(R.string.absolute_lost)
                     showStatus(Status.ERROR, "추적 손실", getString(R.string.absolute_lost))
                 }
             },
-        ).also { it.start() }
+            onError = { message ->
+                // start() 안에서 바로 불릴 수도 있으므로 다음 메시지 루프에서 처리한다.
+                root.post {
+                    if (cameraTracker !== tracker) return@post
+                    stopAbsoluteMode()
+                    showStatus(Status.ERROR, "카메라 오류", message)
+                }
+            },
+        )
+        cameraTracker = tracker
+        tracker.start()
     }
 
     private fun stopAbsoluteMode() {
@@ -400,14 +433,20 @@ class MainActivity : Activity() {
         setDeviceLabels(devices.map { it.label() }, null)
         val index = devices.indexOfFirst { it.address == selected }
         if (index >= 0) deviceSpinner.setSelection(index)
-        if (!linkActive) showStatus(Status.IDLE, null, "PC를 고르고 연결을 누르세요.")
+        if (!linkActive) showStatus(Status.IDLE, null, disconnectNotice ?: "PC를 고르고 연결을 누르세요.")
     }
 
-    /** 기기 목록을 채운다. 목록이 비면 선택할 수 없으므로 안내 문구를 대신 보여 준다. */
+    /**
+     * 기기 목록을 채운다. 목록이 비면 선택할 수 없으므로 안내 문구를 대신 보여 준다.
+     * 화면 복귀마다 불리므로, 목록이 같으면 어댑터를 새로 만들지 않는다(깜빡임·불필요한 할당 방지).
+     */
     private fun setDeviceLabels(labels: List<String>, placeholder: String?) {
-        deviceSpinner.adapter = ArrayAdapter(
-            this, R.layout.item_spinner, labels.ifEmpty { listOf(placeholder ?: "") },
-        ).apply { setDropDownViewResource(R.layout.item_spinner_dropdown) }
+        val items = labels.ifEmpty { listOf(placeholder ?: "") }
+        if (items != shownDeviceLabels) {
+            deviceSpinner.adapter = ArrayAdapter(this, R.layout.item_spinner, items)
+                .apply { setDropDownViewResource(R.layout.item_spinner_dropdown) }
+            shownDeviceLabels = items
+        }
         deviceSpinner.isEnabled = labels.isNotEmpty() && !linkActive
         if (!linkActive) connectButton.isEnabled = labels.isNotEmpty()
     }
@@ -430,6 +469,7 @@ class MainActivity : Activity() {
 
         val onState: (LinkState) -> Unit = { state -> runOnUiThread { applyState(state) } }
         val newOutput = if (pcMode) PcLinkOutput(host, onState) else HidMouseOutput(this, bt, host, onState)
+        disconnectNotice = null
         linkActive = true
         connected = false
         peerProtocolVersion = 1
@@ -457,6 +497,7 @@ class MainActivity : Activity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setControlsEnabled(true)
         connectButton.text = getString(R.string.connect)
+        disconnectNotice = message
         showStatus(Status.IDLE, null, message)
     }
 
@@ -473,6 +514,8 @@ class MainActivity : Activity() {
                 if (padHeld) registerSensor()
                 showStatus(Status.CONNECTED, "연결됨", state.message)
             }
+
+            is LinkState.Degraded -> if (connected) showStatus(Status.ERROR, "입력 전달 안 됨", state.message)
 
             is LinkState.Disconnected -> disconnect(state.message)
         }

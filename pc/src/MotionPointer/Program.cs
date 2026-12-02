@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using MotionPointer.Bluetooth;
+using MotionPointer.Diagnostics;
 using MotionPointer.Platform;
 using MotionPointer.Protocol;
 using MotionPointer.Updating;
@@ -14,6 +15,9 @@ internal static class Program
 {
     private const uint VkF9 = 0x78;
 
+    // 진단 로그 파일. 열지 못했으면 null(콘솔에만 찍는다).
+    private static FileLog? _fileLog;
+
     private static string AppVersion =>
         typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "unknown";
 
@@ -24,7 +28,17 @@ internal static class Program
         // 내려받아 둔 업데이트를 여기서 자동 적용하면 실패(Update.exe 실행 차단 등)를 잡을 수 없어
         // 앱이 매번 시작 전에 종료될 수 있다. 적용은 실패를 처리하는 AutoUpdater에서만 한다.
         VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
-        return RunAsync(args).GetAwaiter().GetResult();
+        try
+        {
+            return RunAsync(args).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            // 먼저 비워서, 닫은 뒤에 들어오는 기록이 실패로 보고되지 않게 한다.
+            var log = _fileLog;
+            _fileLog = null;
+            log?.Dispose();
+        }
     }
 
     private static async Task<int> RunAsync(string[] args)
@@ -48,6 +62,15 @@ internal static class Program
             return 0;
         }
 
+        try
+        {
+            _fileLog = FileLog.Open(FileLog.DefaultDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine($"진단 로그 파일을 열지 못해 콘솔에만 기록합니다: {ex.Message}");
+        }
+
         using var cancellation = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
         {
@@ -55,7 +78,12 @@ internal static class Program
             cancellation.Cancel();
         };
 
-        Console.WriteLine($"Motion Pointer {AppVersion}");
+        Log($"Motion Pointer {AppVersion} 시작");
+        if (_fileLog is not null)
+        {
+            Console.WriteLine($"진단 로그: {_fileLog.FilePath}");
+        }
+
         if (options.CheckForUpdates)
         {
             try
@@ -77,6 +105,7 @@ internal static class Program
         catch (BluetoothUnavailableException ex)
         {
             Console.Error.WriteLine($"오류: {ex.Message}");
+            WriteFileLog($"오류: {ex.Message}");
             return 2;
         }
     }
@@ -119,7 +148,7 @@ internal static class Program
             using var hotkey = new GlobalHotkey(GlobalHotkey.ModControl | GlobalHotkey.ModAlt, VkF9, TogglePause);
             if (hotkey.RegistrationError is { } hotkeyError)
             {
-                Console.WriteLine($"단축키 Ctrl+Alt+F9 등록 실패({hotkeyError}). 일시정지 없이 동작합니다.");
+                Log($"단축키 Ctrl+Alt+F9 등록 실패({hotkeyError}). 일시정지 없이 동작합니다.");
             }
 
             try
@@ -186,8 +215,6 @@ internal static class Program
             {
                 await using var input = socket.InputStream.AsStreamForRead(0);
                 await using var output = socket.OutputStream.AsStreamForWrite(0);
-                await output.WriteAsync(PointerProtocol.Welcome(), cancellationToken);
-                await output.FlushAsync(cancellationToken);
 
                 var buffer = new byte[1024];
                 while (!cancellationToken.IsCancellationRequested)
@@ -200,6 +227,14 @@ internal static class Program
 
                     foreach (var frame in decoder.Push(buffer.AsSpan(0, count)))
                     {
+                        if (frame is PointerFrame.Hello hello)
+                        {
+                            // WELCOME은 HELLO에 대한 응답이다. 폰이 보낸 버전과 이 PC 버전 중 낮은 쪽을 돌려줘서
+                            // 구버전 폰에 이 PC만 아는 기능(절대 포인팅 등)을 쓰라고 알리지 않는다.
+                            await output.WriteAsync(PointerProtocol.Welcome(hello.Version), cancellationToken);
+                            await output.FlushAsync(cancellationToken);
+                        }
+
                         try
                         {
                             if (frame is PointerFrame.AbsoluteMode mode)
@@ -282,5 +317,23 @@ internal static class Program
 
     }
 
-    private static void Log(string message) => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {message}");
+    private static void Log(string message)
+    {
+        var now = DateTime.Now;
+        Console.WriteLine($"{now:HH:mm:ss} {message}");
+        WriteFileLog(message, now);
+    }
+
+    private static void WriteFileLog(string message, DateTime? time = null)
+    {
+        var log = _fileLog;
+        if (log is null || log.Write($"{time ?? DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}"))
+        {
+            return;
+        }
+
+        // 쓰기 실패(디스크 가득 참 등). 한 번만 알리고 콘솔 기록은 계속한다.
+        _fileLog = null;
+        Console.WriteLine($"{DateTime.Now:HH:mm:ss} 진단 로그 파일 기록을 중단합니다: {log.Failure}");
+    }
 }

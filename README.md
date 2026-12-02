@@ -56,6 +56,10 @@
 - 개발 중 `dotnet run`이나 `dist\` 실행처럼 설치본이 아닌 경우에는 업데이트를 건너뜁니다.
 - 제거는 윈도우 설정 > 앱에서 "Motion Pointer"를 지우면 됩니다.
 
+#### 진단 로그
+
+콘솔에 찍히는 연결·오류 기록은 `%LOCALAPPDATA%\MotionPointer\logs\motion-pointer.log`에도 남습니다. 연결 문제를 알릴 때 이 파일을 함께 보내 주세요. 1MB를 넘으면 다음 실행 때 `motion-pointer.old.log`로 넘기고 새로 씁니다.
+
 ## 빌드
 
 ### 안드로이드 (JDK 17, Android SDK 36)
@@ -68,7 +72,7 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 
 릴리스 APK(`assembleRelease`)는 저장소 루트의 `.keystore/release-signing.properties`와 키스토어가 있어야 만들어집니다. 둘 다 git에서 제외되어 있고, 백업은 `G:\내 드라이브\모바일 앱 개발\Motion Pointer\릴리즈 키스토어\`에 있습니다. 서명 정보가 없으면 서명 안 된 APK를 만들지 않고 빌드가 실패합니다.
 
-이 PC에서는 Gradle 9.3.1의 Kotlin DSL 캐시가 설정 스크립트를 잘못 불러오는 문제가 있어 9.5.1을 씁니다. Git Bash의 `./gradlew`는 빈 인자를 하나 더 넘기는 문제가 있으니 `gradlew.bat`을 쓰세요.
+이 PC에서는 Gradle 9.3.1의 Kotlin DSL 캐시가 설정 스크립트를 잘못 불러오는 문제가 있어 9.5.1을 씁니다. 리눅스·맥·Git Bash에서는 `./gradlew`를 씁니다.
 
 ### PC 앱 (.NET 10 SDK)
 

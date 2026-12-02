@@ -93,6 +93,8 @@ internal sealed class RfcommServer : IAsyncDisposable
             _log("새 연결이 들어와 이전 연결을 닫습니다.");
             old.Cancel.Cancel();
             old.Socket.Dispose();
+            // 이전 연결 작업이 끝난 뒤에 토큰 소스를 정리한다(작업이 아직 토큰을 보고 있을 수 있다).
+            _ = old.Task.ContinueWith(_ => old.Cancel.Dispose(), TaskScheduler.Default);
         }
     }
 
@@ -101,6 +103,12 @@ internal sealed class RfcommServer : IAsyncDisposable
         try
         {
             await _handleConnection(socket, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // 연결 처리기가 예상하지 못한 예외는 이 연결만 끝내고 기록한다. 관찰되지 않은 채 남으면
+            // 종료 시 DisposeAsync의 await에서 다시 던져져 앱이 오류로 끝난다.
+            _log($"연결 처리 중 예상하지 못한 오류로 연결을 닫습니다: {ex.GetType().Name}: {ex.Message}");
         }
         finally
         {

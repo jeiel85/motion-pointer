@@ -59,7 +59,17 @@ public class FrameDecoderTests
     [Fact]
     public void Welcome_frame_matches_spec()
     {
-        Assert.Equal([0x81, 1, 2], PointerProtocol.Welcome());
+        Assert.Equal([0x81, 1, 2], PointerProtocol.Welcome(2));
+    }
+
+    [Theory]
+    [InlineData(1, 1)] // v1 폰에는 v1으로 답해 절대 포인팅을 켜지 않게 한다.
+    [InlineData(2, 2)]
+    [InlineData(9, 2)] // 더 새 폰에는 이 PC가 아는 최고 버전
+    [InlineData(0, 1)] // 잘못된 값이어도 최소 1
+    public void Welcome_echoes_the_lower_of_peer_and_own_version(byte peer, byte expected)
+    {
+        Assert.Equal([0x81, 1, expected], PointerProtocol.Welcome(peer));
     }
 }
 
