@@ -1,6 +1,8 @@
-# motion-pointer
+# Motion Pointer — 안드로이드 폰으로 쓰는 공중 마우스
 
 갤럭시 S24 같은 안드로이드 폰을 **공중 포인터(에어 마우스)** 로 씁니다. 패드를 누른 채 폰을 기울이면 커서가 움직이고, 화면 버튼으로 클릭·스크롤합니다.
+
+**[소개 페이지](https://jeiel85.github.io/motion-pointer/)** · [내려받기](https://github.com/jeiel85/motion-pointer/releases)
 
 ## 연결 방식 두 가지
 
